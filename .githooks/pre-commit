@@ -1,0 +1,21 @@
+#!/usr/bin/env sh
+# Lightweight pre-commit guard enforcing secret hygiene & fast linters across all AI CLIs.
+# Enable once per repo: git config core.hooksPath .githooks
+
+set -eu
+
+staged_env="$(git diff --cached --name-only | grep -E '(^|/)\.env($|\.)' | grep -vE '\.(example|template|sample)$' || true)"
+if [ -n "$staged_env" ]; then
+  echo "ERROR: Refusing to commit real environment file(s):" >&2
+  echo "$staged_env" >&2
+  echo "Use .env.example with DUMMY_* placeholders instead." >&2
+  exit 1
+fi
+
+if command -v uv >/dev/null 2>&1; then
+  uv run --no-project python scripts/check.py --fast
+elif python3 -c "import sys" >/dev/null 2>&1; then
+  python3 scripts/check.py --fast
+else
+  python scripts/check.py --fast
+fi
