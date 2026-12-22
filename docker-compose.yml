@@ -1,0 +1,128 @@
+# Full-stack Postgres + FastAPI + React + Tinyproxy-isolated Agent Sandbox
+#
+# Network design (defense-in-depth):
+#   - `internal-net` has `internal: true` (NO direct route to the internet).
+#   - `egress-proxy` (Tinyproxy) is the ONLY container attached to both
+#     `internal-net` and `egress-net`, enforcing `docker/tinyproxy/allowlist.txt`.
+#   - `agent-sandbox` sits ONLY on `internal-net`, so unsetting HTTP_PROXY still
+#     cannot bypass the allowlist proxy.
+
+services:
+  egress-proxy:
+    build:
+      context: ./docker/tinyproxy
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    networks:
+      - internal-net
+      - egress-net
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-app_db}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-DUMMY_POSTGRES_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-app_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - internal-net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: ../docker/backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      APP_API_KEY: ${APP_API_KEY:-DUMMY_APP_API_KEY_REPLACE_ME}
+      EXTERNAL_API_KEY: ${EXTERNAL_API_KEY:-DUMMY_EXTERNAL_API_KEY_REPLACE_ME}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-DUMMY_POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-app_db}
+      CORS_ORIGINS: '["http://localhost:5173","http://localhost:8080"]'
+      HTTP_PROXY: http://egress-proxy:8888
+      HTTPS_PROXY: http://egress-proxy:8888
+      NO_PROXY: localhost,127.0.0.1,db,backend,frontend
+    ports:
+      - "127.0.0.1:8000:8000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - internal-net
+      - egress-net
+
+  frontend:
+    build:
+      context: .
+      dockerfile: ./docker/frontend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:8080:80"
+    networks:
+      - internal-net
+      - egress-net
+
+  agent-sandbox:
+    profiles: ["agent"]
+    build:
+      context: ./docker/agent
+      args:
+        # Switch between: antigravity (default), claude, codex, all, none
+        AGENT_CLI: ${AGENT_CLI:-antigravity}
+    stdin_open: true
+    tty: true
+    depends_on:
+      - egress-proxy
+      - db
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - agent_gemini:/home/agent/.gemini
+      - agent_claude:/home/agent/.claude
+      - agent_codex:/home/agent/.codex
+    environment:
+      HTTP_PROXY: http://egress-proxy:8888
+      HTTPS_PROXY: http://egress-proxy:8888
+      http_proxy: http://egress-proxy:8888
+      https_proxy: http://egress-proxy:8888
+      NO_PROXY: localhost,127.0.0.1,db,backend,frontend
+      no_proxy: localhost,127.0.0.1,db,backend,frontend
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-DUMMY_POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-app_db}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 2g
+    networks:
+      - internal-net
+
+networks:
+  internal-net:
+    driver: bridge
+    internal: true
+  egress-net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  agent_gemini:
+  agent_claude:
+  agent_codex:
