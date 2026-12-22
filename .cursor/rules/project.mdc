@@ -1,0 +1,9 @@
+---
+description: Canonical project engineering standards and progressive-disclosure skill routing
+alwaysApply: true
+---
+
+Follow the canonical instructions in `AGENTS.md`.
+- Backend work (`backend/`): also follow `backend/AGENTS.md`.
+- Frontend work (`frontend/`): also follow `frontend/AGENTS.md`.
+- On-demand runbooks live in `.agents/skills/*/SKILL.md` — read only the skill relevant to the current task to conserve context tokens.
